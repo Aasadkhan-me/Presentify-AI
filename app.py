@@ -12,7 +12,7 @@ from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 
 MAX_BYTES = 10 * 1024 * 1024
-MAX_CHARS = 100_000
+MAX_CHARS = 500_000
 MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']
 
 
@@ -40,7 +40,7 @@ def extract(name, data):
 def context_from(sources):
     context = '\n\n'.join(f'SOURCE: {name}\n{text}' for name, text in sources)
     if len(context) > MAX_CHARS:
-        raise ValueError('Combined source limit is 100,000 characters. Remove or shorten documents.')
+        raise ValueError(f'Combined sources contain {len(context):,} characters; the limit is {MAX_CHARS:,}. Remove or shorten documents.')
     return context
 
 
@@ -139,6 +139,8 @@ def main():
         try: default_key = st.secrets.get('GEMINI_API_KEY', '')
         except Exception: default_key = ''
         key = st.text_input('Gemini API key', value='', type='password') or default_key or os.getenv('GEMINI_API_KEY', '')
+        if key: st.caption('API key configured (not yet verified with Gemini).')
+        else: st.warning('Enter your Gemini API key or configure Streamlit Secrets.')
         model = st.selectbox('Gemini model', MODELS+['Custom model ID'])
         if model == 'Custom model ID': model = st.text_input('Model ID').strip()
         language = st.selectbox('Output language', ['English', 'Urdu'])
@@ -155,11 +157,16 @@ def main():
             except Exception as e: errors.append(f'{f.name}: {e}')
         if notes.strip(): sources.append(('Pasted notes', notes.strip()))
         for error in errors: st.error(error)
+        source_chars = len('\n\n'.join(f'SOURCE: {name}\n{text}' for name, text in sources))
+        context_error = ''
         try: context = context_from(sources)
-        except ValueError as e: st.error(str(e)); context = ''
+        except ValueError as e:
+            context_error = str(e)
+            st.error(context_error)
+            context = ''
         for name, text in sources:
             with st.expander(name): st.text(text[:2000])
-        st.caption(f'{len(sources)} readable sources · {len(context):,} characters')
+        st.caption(f'{len(sources)} readable sources · {source_chars:,} / {MAX_CHARS:,} characters')
     fingerprint = hashlib.sha256(context.encode()).hexdigest()
     if st.session_state.get('fingerprint') != fingerprint:
         st.session_state['fingerprint'] = fingerprint
@@ -171,7 +178,11 @@ def main():
         feature = st.radio('Choose a feature', ['Presentation','Summary','Speech','Mind Map','Viva','Quiz','Audio','Chat'], horizontal=True)
         count = st.slider('Number of slides', 3, 10, 6) if feature=='Presentation' else None
         ready = bool(context and key and model and not errors)
-        if not ready: st.info('Add readable sources and a Gemini API key to generate content.')
+        if not key: st.info('Configure a Gemini API key in the sidebar or Streamlit Secrets.')
+        if not sources: st.info('Upload a readable document or paste notes to get started.')
+        if context_error: st.info('Reduce the combined document size before generating content.')
+        if errors: st.info('Remove or replace unreadable files before generating content.')
+        if not model: st.info('Select a Gemini model or enter a custom model ID.')
         tasks = {
             'Presentation': f'Return JSON object with slides array of exactly {count} items. Each item has title (max 100 chars), bullets (1–5 strings, max 150 chars each), speech (speaker notes).',
             'Summary': 'Create concise structured study notes with key definitions and source references.',
